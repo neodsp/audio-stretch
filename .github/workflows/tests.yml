@@ -1,0 +1,53 @@
+name: Tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  test:
+    name: Full Test Suite on ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    env:
+      RUSTFLAGS: -D warnings
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test --locked --all-targets --workspace
+      - run: cargo test --locked --doc --workspace
+      # The rtsan feature must also compile and run as a no-op when the
+      # sanitizer runtime is not enabled.
+      - run: cargo test --locked --all-features --all-targets --workspace
+      - run: cargo test --locked --all-features --doc --workspace
+
+  minimal:
+    name: Minimal Build (no features)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test --locked --no-default-features --all-targets --workspace
+      - run: cargo test --locked --no-default-features --doc --workspace
+      - name: Verify the optional RTSan dependency is absent
+        shell: bash
+        run: |
+          cargo tree --locked --no-default-features -e normal --prefix none | tee tree.txt
+          if grep -q '^rtsan-standalone ' tree.txt; then
+            echo "Unexpected RTSan dependency in the minimal build"
+            exit 1
+          fi
